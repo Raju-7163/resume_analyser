@@ -1,22 +1,36 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { 
-  Upload, Loader2, Code, MapPin, DollarSign, ExternalLink, 
-  Briefcase, CheckCircle, AlertCircle, BookOpen, Target, 
-  Lightbulb, HelpCircle, ChevronDown, ChevronUp, Award,
-  TrendingUp, Clock, Star, Zap
+  Upload, Loader2, Code, MapPin, ExternalLink, 
+  Briefcase, AlertCircle, Target, 
+  HelpCircle, Award, Clock, Star, 
+  Zap, Rocket, Download, Check
 } from 'lucide-react';
+import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
+import toast, { Toaster } from 'react-hot-toast';
+
+const API_URL = 'http://127.0.0.1:8001';
 
 interface Skill {
   name: string;
-  level: string;
+  category: string;
+  confidence: number;
+  mentions: number;
 }
 
 interface Experience {
   years: number;
   title: string;
+}
+
+interface Stats {
+  totalSkills: number;
+  technicalSkills: number;
+  softSkills: number;
+  yearsExperience: number;
+  confidenceScore: number;
 }
 
 interface Job {
@@ -33,6 +47,7 @@ interface Job {
 
 interface SkillGap {
   targetJob: string;
+  roleFamily?: string;
   readinessScore: number;
   hasSkills: string[];
   missingSkills: string[];
@@ -54,88 +69,88 @@ interface InterviewQuestion {
   type: string;
 }
 
-const API_URL = 'http://127.0.0.1:8001';
+type TabId = 'overview' | 'jobs' | 'gap' | 'roadmap' | 'interview';
 
-export default function Home() {
+interface SkillCategoryDatum {
+  name: string;
+  value: number;
+}
+
+interface ParseResult {
+  success: boolean;
+  fileName: string;
+  fileType: string;
+  extractionMethod?: string;
+  extractionQuality: string;
+  skills: Skill[];
+  experience: Experience[];
+  stats: Stats;
+  textPreview: string;
+  error?: string;
+  suggestion?: string;
+}
+
+export default function CareerGPS() {
   const [uploading, setUploading] = useState(false);
-  const [loadingJobs, setLoadingJobs] = useState(false);
-  const [loadingGap, setLoadingGap] = useState(false);
-  const [loadingRoadmap, setLoadingRoadmap] = useState(false);
-  const [loadingQuestions, setLoadingQuestions] = useState(false);
-  
-  const [skills, setSkills] = useState<Skill[]>([]);
-  const [experience, setExperience] = useState<Experience[]>([]);
+  const [result, setResult] = useState<ParseResult | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [skillGap, setSkillGap] = useState<SkillGap | null>(null);
   const [roadmap, setRoadmap] = useState<RoadmapItem[]>([]);
   const [questions, setQuestions] = useState<InterviewQuestion[]>([]);
-  
   const [location, setLocation] = useState('');
   const [targetJob, setTargetJob] = useState('Software Engineer');
-  const [experienceLevel, setExperienceLevel] = useState('beginner');
-  const [activeTab, setActiveTab] = useState<'jobs' | 'gap' | 'roadmap' | 'interview'>('jobs');
-  const [expandedJob, setExpandedJob] = useState<string | null>(null);
+  const [experienceLevel, setExperienceLevel] = useState('intermediate');
+  const [activeTab, setActiveTab] = useState<TabId>('overview');
+  const [darkMode, setDarkMode] = useState(false);
 
-  const onDrop = useCallback(async (acceptedFiles: File[]) => {
+  const onDrop = async (acceptedFiles: File[]) => {
     const file = acceptedFiles[0];
     if (!file) return;
 
     setUploading(true);
-    setLoadingJobs(true);
     
-    // Reset all states
-    setJobs([]);
-    setSkillGap(null);
-    setRoadmap([]);
-    setQuestions([]);
-    
+    toast.promise(
+      analyzeResume(file),
+      {
+        loading: 'Analyzing your resume...',
+        success: 'Analysis complete!',
+        error: (err) => err instanceof Error ? err.message : 'Failed to analyze'
+      }
+    );
+  };
+
+  const analyzeResume = async (file: File) => {
     try {
-      // Parse resume
-      const parseFormData = new FormData();
-      parseFormData.append('file', file);
+      const formData = new FormData();
+      formData.append('file', file);
 
       const parseResponse = await fetch(`${API_URL}/parse-resume`, {
         method: 'POST',
-        body: parseFormData,
+        body: formData,
       });
 
-      const parseData = await parseResponse.json();
+      const parseData: ParseResult = await parseResponse.json();
       
-      if (!parseData.success) {
-        alert('Failed to parse resume');
-        return;
+      if (!parseResponse.ok || !parseData.success) {
+        throw new Error(parseData.suggestion || parseData.error || 'Failed to parse');
       }
 
-      setSkills(parseData.skills || []);
-      setExperience(parseData.experience || []);
+      setResult(parseData);
 
-      // Search jobs
       if (parseData.skills && parseData.skills.length > 0) {
         const skillNames = parseData.skills.map((s: Skill) => s.name);
         
-        const [jobRes, gapRes, roadmapRes, questionsRes] = await Promise.all([
-          // Jobs
+        const [jobRes, gapRes, questionsRes] = await Promise.all([
           fetch(`${API_URL}/search-jobs`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ skills: skillNames, location }),
+            body: JSON.stringify({ skills: skillNames, location, targetJob }),
           }),
-          // Skill Gap
           fetch(`${API_URL}/skill-gap-analysis`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ skills: skillNames, targetJob }),
           }),
-          // Roadmap
-          fetch(`${API_URL}/generate-roadmap`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ 
-              missingSkills: skillNames.slice(0, 3), 
-              experienceLevel 
-            }),
-          }),
-          // Interview Questions
           fetch(`${API_URL}/generate-interview-questions`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -143,108 +158,157 @@ export default function Home() {
           })
         ]);
 
-        const [jobData, gapData, roadmapData, questionsData] = await Promise.all([
+        const [jobData, gapData, questionsData] = await Promise.all([
           jobRes.json(),
           gapRes.json(),
-          roadmapRes.json(),
           questionsRes.json()
         ]);
 
         if (jobData.success) setJobs(jobData.jobs);
         if (gapData.success) setSkillGap(gapData);
-        if (roadmapData.success) setRoadmap(roadmapData.roadmap);
         if (questionsData.success) setQuestions(questionsData.questions);
+
+        const roadmapSkills = gapData.success && gapData.missingSkills?.length
+          ? gapData.missingSkills
+          : skillNames.slice(0, 5);
+
+        const updatedRoadmapRes = await fetch(`${API_URL}/generate-roadmap`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ missingSkills: roadmapSkills, experienceLevel }),
+        });
+        const updatedRoadmapData = await updatedRoadmapRes.json();
+        if (updatedRoadmapData.success) setRoadmap(updatedRoadmapData.roadmap);
       }
+
+      setUploading(false);
     } catch (err) {
       console.error('Error:', err);
-      alert('Failed to connect to backend. Make sure Python server is running on port 8001');
-    } finally {
       setUploading(false);
-      setLoadingJobs(false);
+      throw err;
     }
-  }, [location, targetJob, experienceLevel]);
-
-  const { getRootProps, getInputProps, isDragActive } = useDropzone({
-  onDrop,
-  accept: {
-    'text/plain': ['.txt', '.text'],
-    'application/pdf': ['.pdf'],
-    'application/octet-stream': ['.pdf'],
-  },
-  maxFiles: 1,
-  disabled: uploading,
-  onDropRejected: (fileRejections) => {
-    console.log('Rejected files:', fileRejections);
-    alert('Please upload a PDF, TXT, or DOCX file');
-  }
-});
-
-  const getScoreColor = (score: number) => {
-    if (score >= 70) return 'text-green-500';
-    if (score >= 40) return 'text-yellow-500';
-    return 'text-red-500';
   };
 
+  const { getRootProps, getInputProps, isDragActive } = useDropzone({
+    onDrop,
+    accept: {
+      'text/plain': ['.txt'],
+      'application/pdf': ['.pdf'],
+      'image/png': ['.png'],
+      'image/jpeg': ['.jpg', '.jpeg'],
+      'image/webp': ['.webp'],
+    },
+    maxFiles: 1,
+    disabled: uploading
+  });
+
+  const getScoreColor = (score: number) => {
+    if (score >= 70) return '#10b981';
+    if (score >= 40) return '#f59e0b';
+    return '#ef4444';
+  };
+
+  const getCategoryColor = (category: string) => {
+    const colors: {[key: string]: string} = {
+      technical: '#3b82f6',
+      programming: '#8b5cf6',
+      frontend: '#10b981',
+      backend: '#f59e0b',
+      database: '#06b6d4',
+      cloud: '#ec4899',
+    };
+    return colors[category] || '#6b7280';
+  };
+
+  const exportData = () => {
+    if (!result) return;
+    const data = { resume: result, jobs, skillGap, roadmap, generatedAt: new Date().toISOString() };
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `career-analysis-${Date.now()}.json`;
+    a.click();
+    toast.success('Exported successfully!');
+  };
+
+  const toggleRoadmapItem = (step: number) => {
+    setRoadmap(prev => prev.map(item => 
+      item.step === step ? { ...item, completed: !item.completed } : item
+    ));
+  };
+
+  const completedCount = roadmap.filter(r => r.completed).length;
+  const roadmapProgress = roadmap.length > 0 ? (completedCount / roadmap.length) * 100 : 0;
+  const topSkills = result?.skills.slice(0, 8) ?? [];
+  const categoryData = result?.skills.reduce<SkillCategoryDatum[]>((acc, skill) => {
+    const existing = acc.find(a => a.name === skill.category);
+    if (existing) existing.value += 1;
+    else acc.push({ name: skill.category, value: 1 });
+    return acc;
+  }, []) ?? [];
+
   return (
-    <main className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50">
+    <div className={`min-h-screen transition-colors duration-300 ${darkMode ? 'bg-gray-900 text-white' : 'bg-gray-50'}`}>
+      <Toaster />
+      
       {/* Header */}
-      <header className="bg-white shadow-sm border-b">
-        <div className="max-w-7xl mx-auto px-4 py-6">
+      <header className={`sticky top-0 z-50 border-b ${darkMode ? 'bg-gray-900 border-gray-800' : 'bg-white border-gray-200'}`}>
+        <div className="max-w-7xl mx-auto px-4 py-4">
           <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-3xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">
-                Career GPS
-              </h1>
-              <p className="text-gray-600 mt-1">AI-Powered Career Development Platform</p>
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center">
+                <Rocket className="w-6 h-6 text-white" />
+              </div>
+              <div>
+                <h1 className="text-2xl font-bold text-blue-600">Career GPS</h1>
+                <p className={`text-xs ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>AI-Powered Career Platform</p>
+              </div>
             </div>
-            <div className="flex items-center gap-2 text-sm text-green-600 bg-green-50 px-3 py-1 rounded-full">
-              <Zap size={16} />
-              Python Backend Connected
+            <div className="flex items-center gap-4">
+              <button onClick={() => setDarkMode(!darkMode)} className={`p-2 rounded-lg ${darkMode ? 'bg-gray-800' : 'bg-gray-100'}`}>
+                <Zap className="w-5 h-5" />
+              </button>
+              {result && (
+                <button onClick={exportData} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg">
+                  <Download className="w-4 h-4" />
+                  Export
+                </button>
+              )}
             </div>
           </div>
         </div>
       </header>
 
-      <div className="max-w-7xl mx-auto px-4 py-8">
-        {/* Input Section */}
+      <main className="max-w-7xl mx-auto px-4 py-8">
+        {/* Inputs */}
         <div className="grid md:grid-cols-3 gap-4 mb-8">
-          <div className="bg-white rounded-xl shadow-md p-4">
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              <MapPin size={16} className="inline mr-1" />
-              Location
-            </label>
+          <div className={`rounded-xl p-4 ${darkMode ? 'bg-gray-800' : 'bg-white shadow'}`}>
+            <label className="block text-sm font-medium mb-2">Location</label>
             <input
               type="text"
-              placeholder="e.g., New York, Remote"
               value={location}
               onChange={(e) => setLocation(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              placeholder="e.g., New York"
+              className={`w-full px-3 py-2 rounded-lg border ${darkMode ? 'bg-gray-700 border-gray-600' : 'bg-gray-50 border-gray-200'}`}
             />
           </div>
-          
-          <div className="bg-white rounded-xl shadow-md p-4">
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              <Target size={16} className="inline mr-1" />
-              Target Job
-            </label>
+          <div className={`rounded-xl p-4 ${darkMode ? 'bg-gray-800' : 'bg-white shadow'}`}>
+            <label className="block text-sm font-medium mb-2">Target Job</label>
             <input
               type="text"
-              placeholder="e.g., Software Engineer"
               value={targetJob}
               onChange={(e) => setTargetJob(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              placeholder="e.g., Software Engineer"
+              className={`w-full px-3 py-2 rounded-lg border ${darkMode ? 'bg-gray-700 border-gray-600' : 'bg-gray-50 border-gray-200'}`}
             />
           </div>
-          
-          <div className="bg-white rounded-xl shadow-md p-4">
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              <TrendingUp size={16} className="inline mr-1" />
-              Experience Level
-            </label>
+          <div className={`rounded-xl p-4 ${darkMode ? 'bg-gray-800' : 'bg-white shadow'}`}>
+            <label className="block text-sm font-medium mb-2">Experience</label>
             <select
               value={experienceLevel}
               onChange={(e) => setExperienceLevel(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className={`w-full px-3 py-2 rounded-lg border ${darkMode ? 'bg-gray-700 border-gray-600' : 'bg-gray-50 border-gray-200'}`}
             >
               <option value="beginner">Beginner</option>
               <option value="intermediate">Intermediate</option>
@@ -253,366 +317,283 @@ export default function Home() {
           </div>
         </div>
 
-        {/* Upload Section */}
-        <div className="bg-white rounded-2xl shadow-lg p-8 mb-8">
-          <div
-            {...getRootProps()}
-            className={`border-3 border-dashed rounded-xl p-12 text-center cursor-pointer transition-all ${
-              isDragActive 
-                ? 'border-blue-500 bg-blue-50 scale-105' 
-                : 'border-gray-300 hover:border-gray-400'
-            } ${uploading ? 'opacity-50' : ''}`}
-          >
-            <input {...getInputProps()} />
-            
-            {uploading ? (
-              <div className="flex flex-col items-center">
-                <Loader2 className="w-16 h-16 text-blue-500 animate-spin mb-4" />
-                <p className="text-xl font-medium text-gray-800">AI is analyzing your resume...</p>
-                <p className="text-gray-500 mt-2">This may take a few seconds</p>
-              </div>
-            ) : (
-              <>
-                <div className="w-20 h-20 bg-gradient-to-br from-blue-100 to-purple-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                  <Upload className="w-10 h-10 text-blue-600" />
+        {/* Upload */}
+        {!result && (
+          <div className={`rounded-2xl p-8 mb-8 ${darkMode ? 'bg-gray-800' : 'bg-white shadow-lg'}`}>
+            <div
+              {...getRootProps()}
+              className={`border-2 border-dashed rounded-xl p-12 text-center cursor-pointer transition-all ${
+                isDragActive ? 'border-blue-500 bg-blue-50' : 'border-gray-300'
+              } ${uploading ? 'opacity-50' : ''}`}
+            >
+              <input {...getInputProps()} />
+              {uploading ? (
+                <div className="flex flex-col items-center">
+                  <Loader2 className="w-16 h-16 text-blue-500 animate-spin mb-4" />
+                  <p className="text-xl font-medium">Analyzing...</p>
                 </div>
-                <p className="text-2xl font-semibold text-gray-800 mb-2">
-                  {isDragActive ? 'Drop your resume here' : 'Upload your resume'}
-                </p>
-                <p className="text-gray-500 mb-4">
-                  Drag & drop PDF, TXT, or DOCX file
-                </p>
-                <div className="flex justify-center gap-2">
-                  <span className="px-3 py-1 bg-gray-100 rounded-full text-sm text-gray-600">PDF</span>
-                  <span className="px-3 py-1 bg-gray-100 rounded-full text-sm text-gray-600">TXT</span>
-                  <span className="px-3 py-1 bg-gray-100 rounded-full text-sm text-gray-600">DOCX</span>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* Skills Overview */}
-        {skills.length > 0 && (
-          <div className="bg-white rounded-xl shadow-lg p-6 mb-8">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-3">
-                <div className="p-2 bg-blue-100 rounded-lg">
-                  <Code className="w-6 h-6 text-blue-600" />
-                </div>
-                <div>
-                  <h2 className="text-xl font-bold text-gray-800">Extracted Skills</h2>
-                  <p className="text-gray-500 text-sm">{skills.length} skills found</p>
-                </div>
-              </div>
-              {experience.length > 0 && (
-                <div className="text-right">
-                  <p className="text-sm text-gray-500">Experience</p>
-                  <p className="text-lg font-semibold text-gray-800">
-                    {Math.max(...experience.map(e => e.years))} years
-                  </p>
-                </div>
+              ) : (
+                <>
+                  <Upload className="w-16 h-16 text-blue-500 mx-auto mb-4" />
+                  <p className="text-xl font-bold mb-2">Upload your resume</p>
+                  <p className="text-gray-500">PDF, image, or TXT files</p>
+                </>
               )}
             </div>
-            <div className="flex flex-wrap gap-2">
-              {skills.map((skill, idx) => (
-                <span 
-                  key={idx} 
-                  className="bg-gradient-to-r from-blue-500 to-purple-500 text-white px-4 py-2 rounded-full text-sm font-medium shadow-md"
-                >
-                  {skill.name}
-                </span>
+          </div>
+        )}
+
+        {/* Results */}
+        {result && (
+          <div className="space-y-6">
+            {/* Stats */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              {[
+                { icon: Code, label: 'Skills', value: result.stats.totalSkills },
+                { icon: Clock, label: 'Experience', value: `${result.stats.yearsExperience}y` },
+                { icon: Award, label: 'Confidence', value: `${result.stats.confidenceScore}%` },
+                { icon: Star, label: 'Quality', value: result.extractionQuality }
+              ].map((stat, idx) => (
+                <div key={idx} className={`rounded-xl p-6 ${darkMode ? 'bg-gray-800' : 'bg-white shadow'}`}>
+                  <stat.icon className="w-8 h-8 text-blue-500 mb-2" />
+                  <p className="text-2xl font-bold">{stat.value}</p>
+                  <p className="text-sm text-gray-500">{stat.label}</p>
+                </div>
               ))}
             </div>
-          </div>
-        )}
 
-        {/* Navigation Tabs */}
-        {(jobs.length > 0 || skillGap || roadmap.length > 0 || questions.length > 0) && (
-          <div className="flex flex-wrap gap-2 mb-6">
-            {['jobs', 'gap', 'roadmap', 'interview'].map((tab) => (
-              <button
-                key={tab}
-                onClick={() => setActiveTab(tab as any)}
-                className={`px-6 py-3 rounded-xl font-medium transition-all ${
-                  activeTab === tab
-                    ? 'bg-blue-600 text-white shadow-lg'
-                    : 'bg-white text-gray-600 hover:bg-gray-50'
-                }`}
-              >
-                {tab === 'jobs' && <><Briefcase size={18} className="inline mr-2"/> Job Matches ({jobs.length})</>}
-                {tab === 'gap' && <><AlertCircle size={18} className="inline mr-2"/> Skill Gap</>}
-                {tab === 'roadmap' && <><Target size={18} className="inline mr-2"/> Learning Roadmap</>}
-                {tab === 'interview' && <><HelpCircle size={18} className="inline mr-2"/> Interview Prep</>}
-              </button>
-            ))}
-          </div>
-        )}
+            {/* Tabs */}
+            <div className={`flex flex-wrap gap-2 p-2 rounded-xl ${darkMode ? 'bg-gray-800' : 'bg-white shadow'}`}>
+              {[
+                { id: 'overview', icon: Target, label: 'Overview' },
+                { id: 'jobs', icon: Briefcase, label: `Jobs (${jobs.length})` },
+                { id: 'gap', icon: AlertCircle, label: 'Skill Gap' },
+                { id: 'roadmap', icon: MapPin, label: 'Roadmap' },
+                { id: 'interview', icon: HelpCircle, label: 'Interview' }
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id as TabId)}
+                  className={`flex items-center gap-2 px-4 py-2 rounded-lg font-medium ${
+                    activeTab === tab.id
+                      ? 'bg-blue-600 text-white'
+                      : darkMode ? 'text-gray-400 hover:bg-gray-700' : 'text-gray-600 hover:bg-gray-100'
+                  }`}
+                >
+                  <tab.icon className="w-4 h-4" />
+                  {tab.label}
+                </button>
+              ))}
+            </div>
 
-        {/* Job Listings */}
-        {activeTab === 'jobs' && jobs.length > 0 && (
-          <div className="space-y-4">
-            <h2 className="text-2xl font-bold text-gray-800 mb-4">Matching Job Opportunities</h2>
-            {jobs.map((job) => (
-              <div key={job.id} className="bg-white rounded-xl shadow-lg overflow-hidden hover:shadow-xl transition-shadow">
-                <div className="p-6">
-                  <div className="flex justify-between items-start mb-3">
+            {/* Tab Content */}
+            {activeTab === 'overview' && (
+              <div className="grid lg:grid-cols-5 gap-6">
+                <div className={`lg:col-span-3 rounded-xl p-6 ${darkMode ? 'bg-gray-800' : 'bg-white shadow'}`}>
+                  <div className="flex items-start justify-between gap-4 mb-6">
                     <div>
-                      <h3 className="text-xl font-bold text-gray-800">{job.title}</h3>
-                      <p className="text-lg text-gray-600">{job.company}</p>
+                      <h2 className="text-2xl font-bold">Career Fit Overview</h2>
+                      <p className={`mt-1 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
+                        Targeting {skillGap?.targetJob || targetJob}
+                      </p>
                     </div>
-                    <div className="flex gap-2">
-                      {job.remote && (
-                        <span className="bg-green-100 text-green-800 px-3 py-1 rounded-full text-sm font-medium">
-                          Remote
+                    {skillGap && (
+                      <div className="text-right">
+                        <p className="text-sm text-gray-500">Readiness</p>
+                        <p className="text-3xl font-bold" style={{ color: getScoreColor(skillGap.readinessScore) }}>
+                          {skillGap.readinessScore}%
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid sm:grid-cols-3 gap-3 mb-6">
+                    <div className={`p-4 rounded-lg ${darkMode ? 'bg-gray-700' : 'bg-blue-50'}`}>
+                      <p className="text-sm text-gray-500">Role Family</p>
+                      <p className="font-bold capitalize">{skillGap?.roleFamily || 'Tech'}</p>
+                    </div>
+                    <div className={`p-4 rounded-lg ${darkMode ? 'bg-gray-700' : 'bg-emerald-50'}`}>
+                      <p className="text-sm text-gray-500">Matched Skills</p>
+                      <p className="font-bold">{skillGap?.hasSkills.length || result.skills.length}</p>
+                    </div>
+                    <div className={`p-4 rounded-lg ${darkMode ? 'bg-gray-700' : 'bg-amber-50'}`}>
+                      <p className="text-sm text-gray-500">Openings Found</p>
+                      <p className="font-bold">{jobs.length}</p>
+                    </div>
+                  </div>
+
+                  <div className="mb-6">
+                    <h3 className="font-bold mb-3">Strongest Skills</h3>
+                    <div className="flex flex-wrap gap-2">
+                      {topSkills.map((skill, idx) => (
+                        <span key={idx} className={`px-3 py-2 rounded-lg text-sm font-medium ${darkMode ? 'bg-gray-700' : 'bg-gray-100'}`}>
+                          {skill.name}
                         </span>
-                      )}
+                      ))}
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-4 text-sm text-gray-500 mb-3">
-                    <span className="flex items-center gap-1">
-                      <MapPin size={16} />
-                      {job.location}
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <DollarSign size={16} />
-                      {job.salary}
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <Briefcase size={16} />
-                      {job.type}
-                    </span>
-                  </div>
+                  {skillGap?.recommendations?.length ? (
+                    <div>
+                      <h3 className="font-bold mb-3">Next Best Moves</h3>
+                      <div className="space-y-2">
+                        {skillGap.recommendations.map((item, idx) => (
+                          <div key={idx} className={`flex items-center gap-3 p-3 rounded-lg ${darkMode ? 'bg-gray-700' : 'bg-gray-50'}`}>
+                            <Target className="w-4 h-4 text-blue-500" />
+                            <span className="text-sm">{item}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
 
-                  <p className="text-gray-600 mb-4">{job.description}</p>
-
-                  <div className="flex gap-3">
-                    <a
-                      href={job.applyLink}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-2 bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 transition-colors font-medium"
-                    >
-                      Apply Now
-                      <ExternalLink size={18} />
-                    </a>
-                    <button
-                      onClick={() => setExpandedJob(expandedJob === job.id ? null : job.id)}
-                      className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
-                    >
-                      {expandedJob === job.id ? 'Less Details' : 'More Details'}
-                    </button>
+                <div className={`lg:col-span-2 rounded-xl p-6 ${darkMode ? 'bg-gray-800' : 'bg-white shadow'}`}>
+                  <h3 className="text-xl font-bold mb-4">Skills Mix</h3>
+                  <ResponsiveContainer width="100%" height={220}>
+                    <PieChart>
+                      <Pie
+                        data={categoryData}
+                        cx="50%"
+                        cy="50%"
+                        innerRadius={55}
+                        outerRadius={78}
+                        dataKey="value"
+                      >
+                        {categoryData.map((entry, index) => (
+                          <Cell key={`cell-${index}`} fill={getCategoryColor(entry.name)} />
+                        ))}
+                      </Pie>
+                      <Tooltip />
+                    </PieChart>
+                  </ResponsiveContainer>
+                  <div className="mt-4 space-y-2">
+                    {categoryData.map((item) => (
+                      <div key={item.name} className="flex items-center justify-between text-sm">
+                        <span className="capitalize">{item.name}</span>
+                        <span className="font-semibold">{item.value}</span>
+                      </div>
+                    ))}
                   </div>
                 </div>
               </div>
-            ))}
-          </div>
-        )}
+            )}
 
-        {/* Skill Gap Analysis */}
-        {activeTab === 'gap' && skillGap && (
-          <div className="space-y-6">
-            <div className="bg-white rounded-xl shadow-lg p-8">
-              <div className="text-center mb-8">
-                <h2 className="text-2xl font-bold text-gray-800 mb-2">Skill Gap Analysis</h2>
-                <p className="text-gray-600">Target: {skillGap.targetJob}</p>
-                
-                <div className="mt-6 inline-flex items-center justify-center w-32 h-32 rounded-full border-8 border-gray-100">
-                  <div className={`text-4xl font-bold ${getScoreColor(skillGap.readinessScore)}`}>
+            {activeTab === 'jobs' && (
+              <div className="space-y-4">
+                {jobs.map((job) => (
+                  <div key={job.id} className={`rounded-xl p-6 ${darkMode ? 'bg-gray-800' : 'bg-white shadow'}`}>
+                    <div className="flex justify-between items-start mb-2">
+                      <div>
+                        <h3 className="text-xl font-bold">{job.title}</h3>
+                        <p className="text-gray-500">{job.company}</p>
+                      </div>
+                      {job.remote && <span className="bg-green-100 text-green-800 px-3 py-1 rounded-full text-sm">Remote</span>}
+                    </div>
+                    <div className="flex flex-wrap gap-3 text-sm text-gray-500 mb-4">
+                      <span className="inline-flex items-center gap-1">
+                        <MapPin className="w-4 h-4" />
+                        {job.location}
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <Briefcase className="w-4 h-4" />
+                        {job.type}
+                      </span>
+                      <span>{job.salary}</span>
+                    </div>
+                    <p className={`${darkMode ? 'text-gray-300' : 'text-gray-600'} mb-4`}>{job.description}</p>
+                    <a href={job.applyLink} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg">
+                      View Opening <ExternalLink className="w-4 h-4" />
+                    </a>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {activeTab === 'gap' && skillGap && (
+              <div className={`rounded-xl p-8 ${darkMode ? 'bg-gray-800' : 'bg-white shadow'}`}>
+                <div className="text-center mb-8">
+                  <h2 className="text-2xl font-bold mb-2">Skill Gap Analysis</h2>
+                  <div className="text-4xl font-bold" style={{ color: getScoreColor(skillGap.readinessScore) }}>
                     {skillGap.readinessScore}%
                   </div>
+                  <p className="text-gray-500">Job Readiness</p>
                 </div>
-                <p className="text-gray-500 mt-2">Job Readiness Score</p>
-              </div>
-
-              <div className="grid md:grid-cols-2 gap-6">
-                <div className="bg-green-50 rounded-xl p-6">
-                  <div className="flex items-center gap-2 mb-4">
-                    <CheckCircle className="text-green-600" />
-                    <h3 className="text-lg font-bold text-gray-800">Skills You Have</h3>
+                <div className="grid md:grid-cols-2 gap-4">
+                  <div className="bg-green-50 rounded-xl p-4">
+                    <h3 className="font-bold text-green-800 mb-2">Has Skills</h3>
+                    <div className="flex flex-wrap gap-2">
+                      {skillGap.hasSkills.map((s, i) => (
+                        <span key={i} className="bg-green-200 text-green-800 px-3 py-1 rounded-full text-sm">{s}</span>
+                      ))}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    {skillGap.hasSkills.map((skill, idx) => (
-                      <span key={idx} className="bg-green-200 text-green-800 px-3 py-1 rounded-full text-sm">
-                        {skill}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="bg-red-50 rounded-xl p-6">
-                  <div className="flex items-center gap-2 mb-4">
-                    <AlertCircle className="text-red-600" />
-                    <h3 className="text-lg font-bold text-gray-800">Skills to Learn</h3>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {skillGap.missingSkills.map((skill, idx) => (
-                      <span key={idx} className="bg-red-200 text-red-800 px-3 py-1 rounded-full text-sm">
-                        {skill}
-                      </span>
-                    ))}
+                  <div className="bg-red-50 rounded-xl p-4">
+                    <h3 className="font-bold text-red-800 mb-2">Missing Skills</h3>
+                    <div className="flex flex-wrap gap-2">
+                      {skillGap.missingSkills.map((s, i) => (
+                        <span key={i} className="bg-red-200 text-red-800 px-3 py-1 rounded-full text-sm">{s}</span>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
+            )}
 
-              <div className="mt-6 bg-blue-50 rounded-xl p-6">
-                <h3 className="text-lg font-bold text-gray-800 mb-3 flex items-center gap-2">
-                  <Lightbulb className="text-blue-600" />
-                  Recommendations
-                </h3>
-                <ul className="space-y-2">
-                  {skillGap.recommendations.map((rec, idx) => (
-                    <li key={idx} className="flex items-center gap-2 text-gray-700">
-                      <span className="w-6 h-6 bg-blue-600 text-white rounded-full flex items-center justify-center text-sm">
-                        {idx + 1}
-                      </span>
-                      {rec}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Learning Roadmap */}
-        {activeTab === 'roadmap' && roadmap.length > 0 && (
-          <div className="space-y-6">
-            <div className="bg-white rounded-xl shadow-lg p-6">
-              <div className="flex items-center justify-between mb-6">
-                <div>
-                  <h2 className="text-2xl font-bold text-gray-800">Your Learning Roadmap</h2>
-                  <p className="text-gray-600">Personalized study plan based on your gaps</p>
+            {activeTab === 'roadmap' && roadmap.length > 0 && (
+              <div className={`rounded-xl p-6 ${darkMode ? 'bg-gray-800' : 'bg-white shadow'}`}>
+                <div className="flex justify-between items-center mb-4">
+                  <h2 className="text-2xl font-bold">Learning Roadmap</h2>
+                  <span className="text-2xl font-bold text-blue-600">{roadmapProgress.toFixed(0)}%</span>
                 </div>
-                <div className="text-right">
-                  <p className="text-sm text-gray-500">Total Duration</p>
-                  <p className="text-2xl font-bold text-blue-600">
-                    {roadmap.reduce((acc, item) => acc + parseInt(item.estimatedTime.split('-')[0]), 0)}+ weeks
-                  </p>
+                <div className="w-full bg-gray-200 rounded-full h-3 mb-6">
+                  <div className="bg-blue-600 h-3 rounded-full transition-all" style={{ width: `${roadmapProgress}%` }} />
                 </div>
-              </div>
-
-              <div className="space-y-4">
-                {roadmap.map((item, idx) => (
-                  <div key={idx} className="border-l-4 border-blue-500 pl-6 py-4 bg-gray-50 rounded-r-xl">
-                    <div className="flex items-center justify-between mb-2">
-                      <div className="flex items-center gap-3">
-                        <span className="w-8 h-8 bg-blue-600 text-white rounded-full flex items-center justify-center font-bold">
-                          {item.step}
-                        </span>
-                        <h3 className="text-lg font-bold text-gray-800">{item.skill}</h3>
-                        <span className={`px-3 py-1 rounded-full text-xs font-medium ${
-                          item.priority === 'High' 
-                            ? 'bg-red-100 text-red-800' 
-                            : 'bg-yellow-100 text-yellow-800'
-                        }`}>
-                          {item.priority} Priority
-                        </span>
+                <div className="space-y-4">
+                  {roadmap.map((item) => (
+                    <div key={item.step} className={`flex items-center gap-4 p-4 rounded-xl ${item.completed ? 'bg-green-50' : darkMode ? 'bg-gray-700' : 'bg-gray-50'}`}>
+                      <button
+                        onClick={() => toggleRoadmapItem(item.step)}
+                        className={`w-8 h-8 rounded-full flex items-center justify-center ${item.completed ? 'bg-green-500 text-white' : 'bg-blue-100 text-blue-600'}`}
+                      >
+                        {item.completed ? <Check className="w-5 h-5" /> : item.step}
+                      </button>
+                      <div className="flex-1">
+                        <h3 className="font-bold">{item.skill}</h3>
+                        <p className="text-sm text-gray-500">{item.estimatedTime} - {item.project}</p>
                       </div>
-                      <span className="flex items-center gap-1 text-gray-500">
-                        <Clock size={16} />
-                        {item.estimatedTime}
+                      <span className={`px-3 py-1 rounded-full text-xs ${item.priority === 'High' ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800'}`}>
+                        {item.priority}
                       </span>
                     </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
-                    <div className="ml-11 space-y-3">
-                      <div>
-                        <p className="text-sm text-gray-500 mb-1">Recommended Courses:</p>
-                        <div className="flex flex-wrap gap-2">
-                          {item.resources.map((resource, ridx) => (
-                            <span key={ridx} className="bg-white px-3 py-1 rounded-lg text-sm text-gray-700 border">
-                              {resource}
-                            </span>
-                          ))}
+            {activeTab === 'interview' && questions.length > 0 && (
+              <div className={`rounded-xl p-6 ${darkMode ? 'bg-gray-800' : 'bg-white shadow'}`}>
+                <h2 className="text-2xl font-bold mb-4">Interview Questions</h2>
+                <div className="space-y-4">
+                  {questions.map((q, idx) => (
+                    <div key={idx} className={`p-4 rounded-xl border ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
+                      <div className="flex items-start gap-3">
+                        <span className="w-8 h-8 bg-blue-600 text-white rounded-full flex items-center justify-center font-bold">{idx + 1}</span>
+                        <div>
+                          <p className="font-medium mb-2">{q.q}</p>
+                          <span className={`px-3 py-1 rounded-full text-xs ${q.type === 'technical' ? 'bg-blue-100 text-blue-800' : 'bg-green-100 text-green-800'}`}>
+                            {q.type}
+                          </span>
                         </div>
                       </div>
-                      
-                      <div className="bg-white p-3 rounded-lg border border-blue-200">
-                        <p className="text-sm text-gray-500 mb-1">Practice Project:</p>
-                        <p className="text-gray-800 font-medium">{item.project}</p>
-                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="mt-6 bg-gradient-to-r from-blue-50 to-purple-50 rounded-xl p-6">
-                <h3 className="font-bold text-gray-800 mb-3 flex items-center gap-2">
-                  <Star className="text-yellow-500" />
-                  Study Tips
-                </h3>
-                <ul className="space-y-2 text-gray-700">
-                  <li>• Spend 1-2 hours daily on learning</li>
-                  <li>• Build projects while learning</li>
-                  <li>• Join online communities for support</li>
-                </ul>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Interview Questions */}
-        {activeTab === 'interview' && questions.length > 0 && (
-          <div className="space-y-6">
-            <div className="bg-white rounded-xl shadow-lg p-6">
-              <div className="flex items-center justify-between mb-6">
-                <div>
-                  <h2 className="text-2xl font-bold text-gray-800">Interview Preparation</h2>
-                  <p className="text-gray-600">Practice questions for {targetJob}</p>
-                </div>
-                <div className="bg-purple-100 text-purple-800 px-4 py-2 rounded-full font-medium">
-                  {questions.length} Questions
+                  ))}
                 </div>
               </div>
-
-              <div className="space-y-4">
-                {questions.map((q, idx) => (
-                  <div key={idx} className="border border-gray-200 rounded-xl p-6 hover:shadow-md transition-shadow">
-                    <div className="flex items-start gap-4">
-                      <span className="w-10 h-10 bg-gradient-to-br from-purple-500 to-blue-500 text-white rounded-full flex items-center justify-center font-bold flex-shrink-0">
-                        {idx + 1}
-                      </span>
-                      <div className="flex-1">
-                        <p className="text-lg text-gray-800 font-medium mb-2">{q.q}</p>
-                        <span className={`inline-block px-3 py-1 rounded-full text-xs font-medium ${
-                          q.type === 'technical' 
-                            ? 'bg-blue-100 text-blue-800' 
-                            : 'bg-green-100 text-green-800'
-                        }`}>
-                          {q.type === 'technical' ? 'Technical' : 'Behavioral'}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="mt-6 bg-amber-50 border border-amber-200 rounded-xl p-6">
-                <h3 className="font-bold text-gray-800 mb-3 flex items-center gap-2">
-                  <Award className="text-amber-600" />
-                  Interview Tips
-                </h3>
-                <ul className="space-y-2 text-gray-700">
-                  <li>• Use STAR method for behavioral questions (Situation, Task, Action, Result)</li>
-                  <li>• Practice coding on whiteboard or paper</li>
-                  <li>• Prepare 3-5 questions to ask the interviewer</li>
-                  <li>• Research the company before the interview</li>
-                </ul>
-              </div>
-            </div>
+            )}
           </div>
         )}
-
-        {/* Loading State */}
-        {(loadingJobs || loadingGap || loadingRoadmap || loadingQuestions) && (
-          <div className="text-center py-12">
-            <Loader2 className="w-12 h-12 text-blue-500 animate-spin mx-auto mb-4" />
-            <p className="text-xl text-gray-600">AI is analyzing your profile...</p>
-            <p className="text-gray-500 mt-2">This may take a few moments</p>
-          </div>
-        )}
-      </div>
-    </main>
+      </main>
+    </div>
   );
 }

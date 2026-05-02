@@ -2,6 +2,9 @@
 
 # dependencies
 /node_modules
+/backend/venv
+venv/
+.venv/
 /.pnp
 .pnp.*
 .yarn/*
@@ -39,3 +42,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# python
+__pycache__/
+*.py[cod]
